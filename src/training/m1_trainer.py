@@ -1,0 +1,271 @@
+"""Brax PPO training pipeline for Model M1 (Standard MLP Baseline) on MuJoCo Playground.
+
+Implements Phase 2 (environment inspection) and Phase 3 (PPO walking baseline)
+from PLAN-1.md using the upstream MuJoCo Playground + Brax PPO stack.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+import yaml
+
+
+def load_ppo_config(config_path: str | Path) -> Dict[str, Any]:
+    """Loads M1 PPO baseline YAML configuration."""
+    path = Path(config_path)
+    if not path.exists():
+        raise FileNotFoundError(f"PPO config file not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    return cfg
+
+
+def build_effective_ppo_params(
+    cfg: Dict[str, Any],
+    base_playground_params: Optional[Dict[str, Any]] = None,
+    *,
+    num_envs: Optional[int] = None,
+    num_timesteps: Optional[int] = None,
+    seed: Optional[int] = None,
+    smoke_test: bool = False,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Merges Playground defaults, YAML config, smoke-test preset, and CLI overrides.
+
+    Returns:
+        (ppo_training_params, network_factory_kwargs)
+    """
+    ppo_cfg = dict(cfg.get("ppo", {}))
+    use_defaults = bool(ppo_cfg.pop("use_playground_defaults", True))
+
+    merged: Dict[str, Any] = {}
+    if use_defaults and base_playground_params:
+        merged.update(dict(base_playground_params))
+
+    # Extract network_factory cleanly so we merge dict keys rather than clobbering blindly
+    nf_kwargs: Dict[str, Any] = {}
+    if "network_factory" in merged and merged["network_factory"] is not None:
+        nf_kwargs.update(dict(merged.pop("network_factory")))
+
+    yaml_nf = ppo_cfg.pop("network_factory", None)
+    if yaml_nf:
+        nf_kwargs.update(dict(yaml_nf))
+
+    # Apply YAML PPO overrides
+    for k, v in ppo_cfg.items():
+        if v is not None:
+            merged[k] = v
+
+    # Apply smoke-test overrides if requested
+    if smoke_test:
+        smoke_cfg = cfg.get("smoke_test", {})
+        for k, v in smoke_cfg.items():
+            if v is not None:
+                merged[k] = v
+
+    # Apply explicit CLI overrides last (highest priority)
+    if num_envs is not None:
+        merged["num_envs"] = int(num_envs)
+    if num_timesteps is not None:
+        merged["num_timesteps"] = int(num_timesteps)
+    if seed is not None:
+        merged["seed"] = int(seed)
+
+    # Convert list layer sizes to tuples (expected by Brax network factory)
+    for layer_key in ("policy_hidden_layer_sizes", "value_hidden_layer_sizes"):
+        if layer_key in nf_kwargs and isinstance(nf_kwargs[layer_key], list):
+            nf_kwargs[layer_key] = tuple(int(x) for x in nf_kwargs[layer_key])
+
+    return merged, nf_kwargs
+
+
+def inspect_playground_g1_env(env_name: str = "G1JoystickFlatTerrain") -> Dict[str, Any]:
+    """Loads and inspects a MuJoCo Playground G1 locomotion environment.
+
+    Verifies exact observation_size, action_size, control/physics timesteps,
+    and domain randomizer availability before training.
+    """
+    from mujoco_playground import registry
+
+    env = registry.load(env_name)
+    env_cfg = registry.get_default_config(env_name)
+    randomizer = registry.get_domain_randomizer(env_name)
+
+    obs_size = env.observation_size
+    if isinstance(obs_size, dict):
+        obs_summary = {k: tuple(v) if hasattr(v, "__iter__") else int(v) for k, v in obs_size.items()}
+    else:
+        obs_summary = int(obs_size)
+
+    info = {
+        "env_name": env_name,
+        "observation_size": obs_summary,
+        "action_size": int(env.action_size),
+        "ctrl_dt": float(getattr(env, "dt", env_cfg.get("ctrl_dt", 0.02))),
+        "sim_dt": float(getattr(env, "sim_dt", env_cfg.get("sim_dt", 0.002))),
+        "has_domain_randomizer": randomizer is not None,
+    }
+    return info
+
+
+def train_m1_playground_ppo(
+    config_path: str | Path,
+    output_dir: str | Path,
+    *,
+    env_name_override: Optional[str] = None,
+    num_envs: Optional[int] = None,
+    num_timesteps: Optional[int] = None,
+    seed: Optional[int] = None,
+    smoke_test: bool = False,
+) -> Dict[str, Any]:
+    """Trains Model M1 (Standard PPO MLP baseline) using MuJoCo Playground + Brax PPO."""
+    import jax
+    from brax.io import model as brax_model
+    from brax.training.agents.ppo import networks as ppo_networks
+    from brax.training.agents.ppo import train as ppo
+    from mujoco_playground import registry, wrapper
+    from mujoco_playground.config import locomotion_params
+
+    cfg = load_ppo_config(config_path)
+    env_cfg_section = cfg.get("environment", {})
+    log_cfg = cfg.get("logging", {})
+
+    env_name = env_name_override or env_cfg_section.get("playground_env_name", "G1JoystickFlatTerrain")
+    use_dr = bool(env_cfg_section.get("use_domain_randomization", True))
+
+    out_dir = Path(output_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = out_dir / "checkpoints"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path = out_dir / "metrics.jsonl"
+
+    print(f"\n[+] Loading MuJoCo Playground environment: {env_name}")
+    env_info = inspect_playground_g1_env(env_name)
+    print(f"    Observation size: {env_info['observation_size']}")
+    print(f"    Action size:      {env_info['action_size']}")
+    print(f"    Control dt:       {env_info['ctrl_dt']}s ({1.0 / env_info['ctrl_dt']:.0f} Hz)")
+    print(f"    Physics sim dt:   {env_info['sim_dt']}s ({1.0 / env_info['sim_dt']:.0f} Hz)")
+    print(f"    Domain randomizer available: {env_info['has_domain_randomizer']} (enabled={use_dr})")
+
+    env = registry.load(env_name)
+    eval_env_cfg = registry.get_default_config(env_name)
+    eval_env = registry.load(env_name, config=eval_env_cfg)
+    randomizer = registry.get_domain_randomizer(env_name) if use_dr else None
+
+    base_ppo = locomotion_params.brax_ppo_config(env_name)
+    ppo_training_params, nf_kwargs = build_effective_ppo_params(
+        cfg,
+        base_playground_params=dict(base_ppo),
+        num_envs=num_envs,
+        num_timesteps=num_timesteps,
+        seed=seed,
+        smoke_test=smoke_test,
+    )
+
+    print("\n[+] Effective M1 PPO Hyperparameters:")
+    for key in sorted(ppo_training_params.keys()):
+        print(f"    {key}: {ppo_training_params[key]}")
+    print(f"    network_factory: {nf_kwargs}")
+
+    # Save resolved run config for reproducibility (PLAN-1.md Phase 9)
+    resolved_meta = {
+        "model_id": "M1",
+        "timestamp": datetime.now().isoformat(),
+        "env_info": env_info,
+        "smoke_test": smoke_test,
+        "jax_devices": [f"{d.device_kind} ({d.platform}:{d.id})" for d in jax.devices()],
+        "ppo_params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in ppo_training_params.items()},
+        "network_factory": {k: (list(v) if isinstance(v, tuple) else v) for k, v in nf_kwargs.items()},
+    }
+    with open(out_dir / "resolved_config.json", "w", encoding="utf-8") as f:
+        json.dump(resolved_meta, f, indent=2)
+
+    network_factory = (
+        functools.partial(ppo_networks.make_ppo_networks, **nf_kwargs)
+        if nf_kwargs
+        else ppo_networks.make_ppo_networks
+    )
+
+    times = [time.perf_counter()]
+    history = []
+
+    def progress_fn(num_steps: int, metrics: Dict[str, Any]) -> None:
+        now = time.perf_counter()
+        elapsed = now - times[0]
+        times.append(now)
+
+        reward = float(metrics.get("eval/episode_reward", float("nan")))
+        reward_std = float(metrics.get("eval/episode_reward_std", float("nan")))
+        ep_len = float(metrics.get("eval/avg_episode_length", float("nan")))
+
+        print(
+            f"[Step {num_steps:>10,d} | {elapsed:>6.1f}s] "
+            f"eval/reward = {reward:>8.3f} +/- {reward_std:>6.3f} | avg_len = {ep_len:>6.1f}"
+        )
+
+        record = {
+            "num_steps": int(num_steps),
+            "elapsed_sec": round(elapsed, 3),
+            **{k: float(v) for k, v in metrics.items() if hasattr(v, "__float__")},
+        }
+        history.append(record)
+
+        if log_cfg.get("save_metrics_jsonl", True):
+            with open(metrics_path, "a", encoding="utf-8") as mf:
+                mf.write(json.dumps(record) + "\n")
+
+    train_kwargs: Dict[str, Any] = dict(ppo_training_params)
+    if log_cfg.get("save_checkpoints", True):
+        train_kwargs["save_checkpoint_path"] = str(ckpt_dir)
+
+    train_fn = functools.partial(
+        ppo.train,
+        **train_kwargs,
+        network_factory=network_factory,
+        randomization_fn=randomizer,
+        progress_fn=progress_fn,
+    )
+
+    print("\n[+] Starting M1 Brax PPO training (first step includes JAX JIT compilation)...")
+    t_start = time.perf_counter()
+    make_inference_fn, params, final_metrics = train_fn(
+        environment=env,
+        eval_env=eval_env,
+        wrap_env_fn=wrapper.wrap_for_brax_training,
+    )
+    total_wall_s = time.perf_counter() - t_start
+
+    # Persist final policy parameters in Brax format for easy evaluation/rendering
+    params_path = out_dir / "m1_final_params"
+    brax_model.save_params(str(params_path), params)
+
+    jit_time_s = (times[1] - times[0]) if len(times) > 1 else 0.0
+    summary = {
+        "model_id": "M1",
+        "env_name": env_name,
+        "smoke_test": smoke_test,
+        "total_wall_time_sec": round(total_wall_s, 2),
+        "jit_compile_approx_sec": round(jit_time_s, 2),
+        "final_params_path": str(params_path),
+        "checkpoints_dir": str(ckpt_dir),
+        "metrics_jsonl": str(metrics_path),
+        "final_metrics": {k: float(v) for k, v in final_metrics.items() if hasattr(v, "__float__")},
+        "num_eval_points": len(history),
+    }
+
+    if log_cfg.get("save_summary_json", True):
+        with open(out_dir / "training_summary.json", "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2)
+
+    print("\n==================================================================")
+    print(f"[✓] M1 Training Completed in {total_wall_s:.1f}s (JIT ~{jit_time_s:.1f}s)")
+    print(f"[✓] Final params saved to: {params_path}")
+    print(f"[✓] Checkpoints saved in:  {ckpt_dir}")
+    print(f"[✓] Metrics log saved to:  {metrics_path}")
+    print("==================================================================")
+    return summary

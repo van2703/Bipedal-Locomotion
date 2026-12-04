@@ -61,15 +61,27 @@ You can train any of the 4 experimental models defined in `PLAN-1.md`:
 - **`M3`**: Causal History Stacking ($[o_t, h_t]$)
 - **`M4`**: Learned History Encoder ($z_t = f_\phi(h_t)$)
 
-### Example: Train M3 (History Stacking) on Dual T4:
+### Step 4A: Inspect G1 Task & Run Fast Smoke Test (M1)
+```bash
+!python scripts/train_kaggle.py --model M1 --inspect-only
+!python scripts/train_kaggle.py \
+    --model M1 \
+    --category flat \
+    --difficulty 0.0 \
+    --smoke-test \
+    --output-dir results/m1_smoke
+```
+
+### Step 4B: Full M1 Baseline Training on Dual T4
 ```bash
 !python scripts/train_kaggle.py \
-    --model M3 \
-    --terrain-config configs/terrain.yaml \
-    --num-envs 4096 \
-    --history-len 5 \
+    --model M1 \
+    --category flat \
+    --difficulty 0.0 \
+    --ppo-config configs/ppo_baseline.yaml \
+    --num-envs 2048 \
     --seed 42 \
-    --output-dir results/m3_run
+    --output-dir results/m1_flat_seed42
 ```
 
 ---

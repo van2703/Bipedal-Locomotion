@@ -69,11 +69,14 @@ pip install --upgrade \
     "imageio-ffmpeg" \
     "pytest"
 
-# 6. Install MuJoCo Playground (from source if not already installed)
+# 6. Install MuJoCo Playground (install --no-deps to avoid upstream warp-lang vs reaf-sim conflict;
+#    all JAX/MJX/Brax/MuJoCo dependencies are already installed above)
 echo "[+] Checking MuJoCo Playground installation..."
 python3 -c "import mujoco_playground" 2>/dev/null || {
-    echo "[+] Installing mujoco_playground from DeepMind GitHub..."
-    pip install git+https://github.com/google-deepmind/mujoco_playground.git
+    echo "[+] Installing mujoco_playground (JAX/MJX mode, --no-deps) from DeepMind GitHub..."
+    pip install --upgrade "ml-collections" "mediapy" "tqdm" "dm-env" "gdm-robotics" "StrEnum"
+    pip install --no-deps "reaf" "reaf-sim"
+    pip install --no-deps git+https://github.com/google-deepmind/mujoco_playground.git
 }
 
 # 7. Verify Dual-GPU JAX Acceleration and Devices

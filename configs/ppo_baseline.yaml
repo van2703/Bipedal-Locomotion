@@ -1,0 +1,54 @@
+# Baseline PPO Configuration for Model M1 (Standard MLP, no temporal history)
+# Aligned with PLAN-1.md (Phase 2 & Phase 3) and MuJoCo Playground + Brax PPO.
+
+model:
+  id: "M1"
+  role: "Standard PPO MLP baseline (current observation o_t only)"
+  use_history: false
+
+environment:
+  # Official MuJoCo Playground Unitree G1 locomotion task
+  # Options: G1JoystickFlatTerrain (Phase 3 baseline), G1JoystickRoughTerrain
+  playground_env_name: "G1JoystickFlatTerrain"
+  use_domain_randomization: true
+
+ppo:
+  # Start from MuJoCo Playground's official brax_ppo_config(env_name)
+  # and override only the parameters explicitly set below.
+  use_playground_defaults: true
+
+  # Core training budget & parallelism (tuned for Kaggle Dual T4: 2x 16GB VRAM)
+  num_timesteps: 50000000    # 50M steps for initial M1 flat baseline (increase to 150M-200M for final)
+  num_envs: 2048             # Safe default for Dual T4 (1024 envs/GPU); increase to 4096 after VRAM check
+  num_evals: 15              # Number of periodic evaluation checkpoints during training
+  episode_length: 1000       # 1000 policy steps @ 50Hz = 20 seconds per episode
+  action_repeat: 1
+  unroll_length: 20
+  num_minibatches: 32
+  num_updates_per_batch: 4
+  batch_size: 256
+  learning_rate: 3.0e-4
+  entropy_cost: 0.005
+  discounting: 0.97
+  reward_scaling: 1.0
+  clipping_epsilon: 0.2
+  normalize_observations: true
+  seed: 42
+
+  # Standard MLP network architecture for M1 (Actor & Critic)
+  network_factory:
+    policy_hidden_layer_sizes: [512, 256, 128]
+    value_hidden_layer_sizes: [512, 256, 128]
+
+smoke_test:
+  # Fast 2-3 minute end-to-end verification run on Kaggle GPU before full training
+  num_timesteps: 500000
+  num_envs: 512
+  num_evals: 3
+  batch_size: 128
+  num_minibatches: 8
+
+logging:
+  save_checkpoints: true
+  save_metrics_jsonl: true
+  save_summary_json: true

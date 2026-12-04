@@ -1,7 +1,9 @@
-# Python caches
+# Python caches & virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
+.venv/
+.pytest_cache/
 
 # Experiment outputs, logs and checkpoints
 results/

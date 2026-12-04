@@ -277,11 +277,16 @@ Follow `KAGGLE_GUIDE.md` to set up and train on Kaggle:
    ```bash
    !bash setup_kaggle.sh
    ```
-3. **Verify Dual-GPU Sharding & Throughput:**
+3. **Verify Dual-GPU Sharding & Inspect G1 Task:**
    ```bash
    !python scripts/benchmark_gpu.py --batch-size 4096 --steps 500
+   !python scripts/train_kaggle.py --model M1 --inspect-only
    ```
-4. **Launch Training:**
+4. **Smoke Test (2–3 min) & Launch M1 Baseline Training:**
    ```bash
-   !python scripts/train_kaggle.py --model M3 --terrain-config configs/terrain.yaml --num-envs 4096 --history-len 5
+   # Fast end-to-end verification
+   !python scripts/train_kaggle.py --model M1 --category flat --difficulty 0.0 --smoke-test --output-dir results/m1_smoke
+
+   # Full M1 flat-ground PPO baseline
+   !python scripts/train_kaggle.py --model M1 --category flat --difficulty 0.0 --ppo-config configs/ppo_baseline.yaml --num-envs 2048 --seed 42 --output-dir results/m1_flat_seed42
    ```
