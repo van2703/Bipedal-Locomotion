@@ -84,6 +84,41 @@ def build_effective_ppo_params(
     return merged, nf_kwargs
 
 
+def _install_jax_brax_compat_shim() -> None:
+    """Provides drop-in shims for JAX APIs removed in JAX 0.12+ still called by Brax 0.14.x."""
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+    from jax.sharding import Mesh, NamedSharding, PartitionSpec as P
+
+    if not hasattr(jax, "device_put_replicated"):
+        def _device_put_replicated(x, devices):
+            dev_list = list(devices)
+            mesh = Mesh(np.array(dev_list), axis_names=("_rep",))
+            sharding = NamedSharding(mesh, P("_rep"))
+            return jax.tree.map(
+                lambda leaf: jax.device_put(
+                    jnp.broadcast_to(
+                        jnp.asarray(leaf), (len(dev_list),) + jnp.asarray(leaf).shape
+                    ),
+                    sharding,
+                ),
+                x,
+            )
+
+        setattr(jax, "device_put_replicated", _device_put_replicated)
+
+    if not hasattr(jax, "device_put_sharded"):
+        def _device_put_sharded(shards, devices):
+            dev_list = list(devices)
+            mesh = Mesh(np.array(dev_list), axis_names=("_shard",))
+            sharding = NamedSharding(mesh, P("_shard"))
+            stacked = jax.tree.map(lambda *xs: jnp.stack(xs, axis=0), *shards)
+            return jax.device_put(stacked, sharding)
+
+        setattr(jax, "device_put_sharded", _device_put_sharded)
+
+
 def _resolve_playground_loader():
     """Returns the MuJoCo Playground loader module (supports both 1.x `locomotion` and 0.x `registry`)."""
     import mujoco_playground
@@ -265,6 +300,7 @@ def train_m1_playground_ppo(
         progress_fn=progress_fn,
     )
 
+    _install_jax_brax_compat_shim()
     print("\n[+] Starting M1 Brax PPO training (first step includes JAX JIT compilation)...")
     t_start = time.perf_counter()
     make_inference_fn, params, final_metrics = train_fn(
