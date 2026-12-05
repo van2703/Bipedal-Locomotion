@@ -73,10 +73,10 @@ pip install --upgrade \
 # 6. Install MuJoCo Playground (install --no-deps to avoid upstream warp-lang vs reaf-sim conflict;
 #    all JAX/MJX/Brax/MuJoCo dependencies are already installed above)
 echo "[+] Checking MuJoCo Playground installation..."
-python3 -c "import mujoco_playground" 2>/dev/null || {
+python3 -c "from mujoco_playground import registry" 2>/dev/null || {
     echo "[+] Installing mujoco_playground (JAX/MJX mode, --no-deps) from DeepMind GitHub..."
     pip install --upgrade "ml-collections" "mediapy" "tqdm" "dm-env" "gdm-robotics" "StrEnum"
-    pip install --no-deps "reaf" "reaf-sim"
+    pip install --no-deps "warp-lang==1.20.0" "mujoco-warp==4.1.0" "reaf" "reaf-sim"
     pip install --no-deps git+https://github.com/google-deepmind/mujoco_playground.git
 }
 
