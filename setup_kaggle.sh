@@ -48,9 +48,10 @@ fi
 CUDA_VERSION=$(nvcc --version 2>/dev/null | grep -oP 'release \K[0-9]+' || echo "12")
 echo "[+] Detected CUDA base version: $CUDA_VERSION"
 
-# 4. Install / Upgrade JAX with CUDA 12 support
+# 4. Install / Upgrade JAX with CUDA 12 support (remove pre-installed cuda13 plugin to avoid PJRT conflict)
 echo "[+] Installing JAX and JAXlib with CUDA 12 acceleration..."
 pip install --upgrade "pip" "setuptools" "wheel"
+pip uninstall -y jax-cuda13-plugin jax-cuda13-pjrt 2>/dev/null || true
 pip install --upgrade "jax[cuda12]" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
 
 # 5. Install Core RL & Simulation Dependencies
