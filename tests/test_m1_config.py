@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from src.envs.g1_terrain_env import G1EnvConfig, UnifiedG1TerrainEnv
 from src.training.m1_trainer import build_effective_ppo_params, load_ppo_config
 
 
@@ -13,10 +14,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 def test_load_m1_ppo_baseline_config():
     cfg = load_ppo_config(ROOT_DIR / "configs/ppo_baseline.yaml")
     assert cfg["model"]["id"] == "M1"
+    assert cfg["model"]["input_dim"] == 67
     assert cfg["model"]["use_history"] is False
     assert cfg["environment"]["playground_env_name"] == "G1JoystickFlatTerrain"
     assert cfg["ppo"]["num_timesteps"] > 0
     assert cfg["ppo"]["num_envs"] > 0
+    assert cfg["ppo"]["network_factory"]["policy_hidden_layer_sizes"] == [512, 256, 128]
+    assert cfg["ppo"]["network_factory"]["value_hidden_layer_sizes"] == [512, 256, 128]
+
+    env = UnifiedG1TerrainEnv(G1EnvConfig(model_id="M1", category="flat", difficulty=0.0, num_envs=4))
+    obs = env.reset()
+    assert obs.shape == (4, 67)
 
 
 def test_build_effective_ppo_params_smoke_and_cli_overrides():

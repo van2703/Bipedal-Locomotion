@@ -4,6 +4,7 @@
 model:
   id: "M1"
   role: "Standard PPO MLP baseline (current observation o_t only)"
+  input_dim: 67
   use_history: false
 
 environment:

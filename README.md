@@ -18,7 +18,7 @@ This project trains a **Unitree G1 humanoid robot** to achieve stable, adaptive 
 ### POMDP Formulation & Observation Contract
 In real-world deployment, physical parameters such as ground friction $\mu$, contact geometry, and mass distribution are **latent** (not directly observable). We formulate humanoid locomotion as a Partially Observable Markov Decision Process (POMDP):
 
-- **Proprioceptive Observation Vector ($o_t \in \mathbb{R}^{58}$):**
+- **Proprioceptive Observation Vector ($o_t \in \mathbb{R}^{67}$):**
   - Base angular velocity ($\omega_x, \omega_y, \omega_z \in \mathbb{R}^3$)
   - Projected gravity vector ($g \in \mathbb{R}^3$)
   - Target velocity commands ($v_x^{\text{cmd}}, v_y^{\text{cmd}}, \omega_z^{\text{cmd}} \in \mathbb{R}^3$)
@@ -233,7 +233,7 @@ spawns, headings = env.sample_spawn_positions(num_samples=4096)
 cmd_vx, cmd_vy, cmd_wz = env.sample_velocity_command()
 
 # 3. Step environment and advance curriculum
-# actions: (num_envs, 23), raw_obs: (num_envs, 58), dones: (num_envs,)
+# actions: (num_envs, 23), raw_obs: (num_envs, 67), dones: (num_envs,)
 policy_obs, info = env.step(actions, raw_obs, dones)
 
 # 4. Periodically update curriculum with episode metrics
