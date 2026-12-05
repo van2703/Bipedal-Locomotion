@@ -84,17 +84,39 @@ def build_effective_ppo_params(
     return merged, nf_kwargs
 
 
+def _resolve_playground_loader():
+    """Returns the MuJoCo Playground loader module (supports both 1.x `locomotion` and 0.x `registry`)."""
+    import mujoco_playground
+
+    for mod_name in ("locomotion", "registry"):
+        mod = getattr(mujoco_playground, mod_name, None)
+        if mod is not None and hasattr(mod, "load"):
+            return mod
+    try:
+        from mujoco_playground import locomotion
+        if hasattr(locomotion, "load"):
+            return locomotion
+    except ImportError:
+        pass
+    from mujoco_playground import registry
+    return registry
+
+
 def inspect_playground_g1_env(env_name: str = "G1JoystickFlatTerrain") -> Dict[str, Any]:
     """Loads and inspects a MuJoCo Playground G1 locomotion environment.
 
     Verifies exact observation_size, action_size, control/physics timesteps,
     and domain randomizer availability before training.
     """
-    from mujoco_playground import registry
+    loader = _resolve_playground_loader()
 
-    env = registry.load(env_name)
-    env_cfg = registry.get_default_config(env_name)
-    randomizer = registry.get_domain_randomizer(env_name)
+    env = loader.load(env_name)
+    env_cfg = loader.get_default_config(env_name) if hasattr(loader, "get_default_config") else {}
+    randomizer = (
+        loader.get_domain_randomizer(env_name)
+        if hasattr(loader, "get_domain_randomizer")
+        else None
+    )
 
     obs_size = env.observation_size
     if isinstance(obs_size, dict):
@@ -104,10 +126,11 @@ def inspect_playground_g1_env(env_name: str = "G1JoystickFlatTerrain") -> Dict[s
 
     info = {
         "env_name": env_name,
+        "loader_module": getattr(loader, "__name__", str(loader)),
         "observation_size": obs_summary,
         "action_size": int(env.action_size),
-        "ctrl_dt": float(getattr(env, "dt", env_cfg.get("ctrl_dt", 0.02))),
-        "sim_dt": float(getattr(env, "sim_dt", env_cfg.get("sim_dt", 0.002))),
+        "ctrl_dt": float(getattr(env, "dt", env_cfg.get("ctrl_dt", 0.02) if hasattr(env_cfg, "get") else 0.02)),
+        "sim_dt": float(getattr(env, "sim_dt", env_cfg.get("sim_dt", 0.002) if hasattr(env_cfg, "get") else 0.002)),
         "has_domain_randomizer": randomizer is not None,
     }
     return info
@@ -128,8 +151,7 @@ def train_m1_playground_ppo(
     from brax.io import model as brax_model
     from brax.training.agents.ppo import networks as ppo_networks
     from brax.training.agents.ppo import train as ppo
-    from mujoco_playground import registry, wrapper
-    from mujoco_playground.config import locomotion_params
+    from mujoco_playground import wrapper
 
     cfg = load_ppo_config(config_path)
     env_cfg_section = cfg.get("environment", {})
@@ -146,21 +168,33 @@ def train_m1_playground_ppo(
 
     print(f"\n[+] Loading MuJoCo Playground environment: {env_name}")
     env_info = inspect_playground_g1_env(env_name)
+    print(f"    Loader module:    {env_info['loader_module']}")
     print(f"    Observation size: {env_info['observation_size']}")
     print(f"    Action size:      {env_info['action_size']}")
     print(f"    Control dt:       {env_info['ctrl_dt']}s ({1.0 / env_info['ctrl_dt']:.0f} Hz)")
     print(f"    Physics sim dt:   {env_info['sim_dt']}s ({1.0 / env_info['sim_dt']:.0f} Hz)")
     print(f"    Domain randomizer available: {env_info['has_domain_randomizer']} (enabled={use_dr})")
 
-    env = registry.load(env_name)
-    eval_env_cfg = registry.get_default_config(env_name)
-    eval_env = registry.load(env_name, config=eval_env_cfg)
-    randomizer = registry.get_domain_randomizer(env_name) if use_dr else None
+    loader = _resolve_playground_loader()
+    env = loader.load(env_name)
+    eval_env_cfg = loader.get_default_config(env_name) if hasattr(loader, "get_default_config") else None
+    eval_env = loader.load(env_name, config=eval_env_cfg) if eval_env_cfg is not None else loader.load(env_name)
+    randomizer = (
+        loader.get_domain_randomizer(env_name)
+        if (use_dr and hasattr(loader, "get_domain_randomizer"))
+        else None
+    )
 
-    base_ppo = locomotion_params.brax_ppo_config(env_name)
+    base_ppo: Dict[str, Any] = {}
+    try:
+        from mujoco_playground.config import locomotion_params
+        base_ppo = dict(locomotion_params.brax_ppo_config(env_name))
+    except Exception as exc:
+        print(f"[!] Note: brax_ppo_config fallback ({exc}); using YAML hyperparameters.")
+
     ppo_training_params, nf_kwargs = build_effective_ppo_params(
         cfg,
-        base_playground_params=dict(base_ppo),
+        base_playground_params=base_ppo,
         num_envs=num_envs,
         num_timesteps=num_timesteps,
         seed=seed,
