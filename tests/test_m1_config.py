@@ -15,14 +15,17 @@ def test_load_m1_ppo_baseline_config():
     cfg = load_ppo_config(ROOT_DIR / "configs/ppo_baseline.yaml")
     assert cfg["model"]["id"] == "M1"
     assert cfg["model"]["input_dim"] == 67
+    assert cfg["model"]["action_dim"] == 29
     assert cfg["model"]["use_history"] is False
     assert cfg["environment"]["playground_env_name"] == "G1JoystickFlatTerrain"
     assert cfg["ppo"]["num_timesteps"] > 0
     assert cfg["ppo"]["num_envs"] > 0
+    assert cfg["ppo"]["max_devices_per_host"] == 1
     assert cfg["ppo"]["network_factory"]["policy_hidden_layer_sizes"] == [512, 256, 128]
     assert cfg["ppo"]["network_factory"]["value_hidden_layer_sizes"] == [512, 256, 128]
 
     env = UnifiedG1TerrainEnv(G1EnvConfig(model_id="M1", category="flat", difficulty=0.0, num_envs=4))
+    assert env.action_dim == 29
     obs = env.reset()
     assert obs.shape == (4, 67)
 

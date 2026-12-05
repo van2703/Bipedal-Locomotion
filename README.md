@@ -1,6 +1,6 @@
 # Adaptive Humanoid Locomotion with Temporal Context and Procedural Terrain Curriculum
 
-> **Robot:** Unitree G1 (23-DOF Humanoid) · **Simulation:** MuJoCo Playground / MJX (JAX)  
+> **Robot:** Unitree G1 (29-DOF Humanoid) · **Simulation:** MuJoCo Playground / MJX (JAX)  
 > **RL Algorithm:** PPO with Causal Temporal Context · **Compute:** Dual NVIDIA Tesla T4 (Kaggle) / AWS A10G
 
 ---
@@ -11,7 +11,7 @@ This project trains a **Unitree G1 humanoid robot** to achieve stable, adaptive 
 
 ### Robot & Actuation Specification
 - **Robot:** Unitree G1 humanoid robot ($\approx 35\text{ kg}$, $1.3\text{ m}$ height).
-- **Degrees of Freedom:** 23 actuated revolute joints across legs, waist, and arms.
+- **Degrees of Freedom:** 29 actuated revolute joints across legs, waist, and arms.
 - **Simulation Frequency:** $500\text{ Hz}$ physics simulation timestep ($dt = 0.002\text{ s}$).
 - **Policy Control Rate:** $50\text{ Hz}$ policy execution rate ($\Delta t = 0.02\text{ s}$).
 
@@ -22,9 +22,9 @@ In real-world deployment, physical parameters such as ground friction $\mu$, con
   - Base angular velocity ($\omega_x, \omega_y, \omega_z \in \mathbb{R}^3$)
   - Projected gravity vector ($g \in \mathbb{R}^3$)
   - Target velocity commands ($v_x^{\text{cmd}}, v_y^{\text{cmd}}, \omega_z^{\text{cmd}} \in \mathbb{R}^3$)
-  - Joint positions ($q_t - q_{\text{default}} \in \mathbb{R}^{23}$)
-  - Joint velocities ($\dot{q}_t \in \mathbb{R}^{23}$)
-- **Action Space ($a_t \in \mathbb{R}^{23}$):**
+  - Joint positions ($q_t - q_{\text{default}} \in \mathbb{R}^{29}$)
+  - Joint velocities ($\dot{q}_t \in \mathbb{R}^{29}$)
+- **Action Space ($a_t \in \mathbb{R}^{29}$):**
   - Continuous PD target joint position offsets added to default nominal standing pose.
 
 ### Evaluated Model Architectures (M1–M4)
@@ -233,7 +233,7 @@ spawns, headings = env.sample_spawn_positions(num_samples=4096)
 cmd_vx, cmd_vy, cmd_wz = env.sample_velocity_command()
 
 # 3. Step environment and advance curriculum
-# actions: (num_envs, 23), raw_obs: (num_envs, 67), dones: (num_envs,)
+# actions: (num_envs, 29), raw_obs: (num_envs, 67), dones: (num_envs,)
 policy_obs, info = env.step(actions, raw_obs, dones)
 
 # 4. Periodically update curriculum with episode metrics

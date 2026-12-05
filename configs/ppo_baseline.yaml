@@ -5,6 +5,7 @@ model:
   id: "M1"
   role: "Standard PPO MLP baseline (current observation o_t only)"
   input_dim: 67
+  action_dim: 29
   use_history: false
 
 environment:
@@ -34,6 +35,7 @@ ppo:
   reward_scaling: 1.0
   clipping_epsilon: 0.2
   normalize_observations: true
+  max_devices_per_host: 1    # Keep Brax pmap on GPU 0 to match MJX model constants
   seed: 42
 
   # Standard MLP network architecture for M1 (Actor & Critic)

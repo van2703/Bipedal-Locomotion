@@ -68,7 +68,7 @@ class UnifiedG1TerrainEnv:
 
         # 2. Setup History Buffer
         self.obs_dim = 67
-        self.action_dim = 23
+        self.action_dim = 29
 
         self.history_config = HistoryConfig(
             history_length=self.config.history_length,

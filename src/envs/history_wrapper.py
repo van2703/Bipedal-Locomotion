@@ -23,7 +23,7 @@ import numpy as np
 class HistoryConfig:
     history_length: int = 5  # Number of past timesteps k
     obs_dim: int = 67        # Finalized G1 proprioceptive observation dimension for M1-M4
-    action_dim: int = 23     # G1 actuation joints dimension
+    action_dim: int = 29     # G1 29-DOF actuation joints dimension
     include_actions: bool = True
 
 
