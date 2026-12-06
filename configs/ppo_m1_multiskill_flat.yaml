@@ -1,0 +1,90 @@
+# Multi-Skill Flat-Terrain PPO Configuration for Model M1
+# Continues flat-terrain training from m1_flat_150m_seed42 via Zero-Pad Warm-Start (103-D -> 107-D)
+# Covers: fast walk, run, backward, strafe, sharp turns/U-turns, jump, run-jump, one-leg hopping,
+#         plus upper-body (arms, shoulders, waist) balance coordination.
+
+model:
+  id: "M1"
+  role: "Multi-Skill PPO MLP on flat terrain (warm-started from m1_flat_150m_seed42)"
+  input_dim: 107             # 103-D G1JoystickFlatTerrain state + 4-D skill_mode one-hot
+  privileged_input_dim: 220  # 216-D privileged_state + 4-D skill_mode one-hot
+  action_dim: 29
+  use_history: false
+
+environment:
+  playground_env_name: "G1JoystickFlatTerrain"
+  use_domain_randomization: true
+
+multiskill:
+  enabled: true
+  # Sampling probabilities across [walk_run, jump, hop_left, hop_right]
+  skill_probs: [0.45, 0.25, 0.15, 0.15]
+  command_resample_steps: 250  # Resample skill/command every 5s for smooth transitions
+
+  # Wider omni-directional & running commands
+  walk_run_vx: [-1.5, 2.5]     # Backward (-1.5 m/s) up to running (+2.5 m/s)
+  walk_run_vy: [-0.8, 0.8]     # Lateral strafing
+  walk_run_yaw: [-2.2, 2.2]    # Sharp turns & U-turns
+
+  # Jumping & walk/run-and-jump commands
+  jump_vx: [-0.5, 1.8]
+  jump_vy: [-0.4, 0.4]
+  jump_yaw: [-1.0, 1.0]
+
+  # One-leg hopping (hop_left / hop_right) commands
+  hop_vx: [-0.4, 1.2]
+  hop_vy: [-0.4, 0.4]
+  hop_yaw: [-1.0, 1.0]
+
+  jump_freq_hz: 1.4
+  hop_freq_hz: 1.6
+
+  # Upper-body balance coordination (arms, shoulders, waist)
+  upper_body_freedom_scale: 0.08
+  arm_counter_swing_scale: 0.45
+  upper_body_balance_scale: 0.35
+  arm_action_rate_penalty: -0.02
+
+warm_start:
+  enabled: true
+  # Zero-pad input layer (103->107, 216->220) from completed flat 150M baseline
+  params_path: "assets/checkpoints/m1_flat_150m_seed42_params"
+  extra_obs_dims: 4
+
+ppo:
+  use_playground_defaults: true
+
+  # 150M steps on Flat (~4.6h on Kaggle T4, safely within ~9h remaining weekly quota)
+  num_timesteps: 150000000
+  num_envs: 2048
+  num_evals: 15
+  episode_length: 1000
+  action_repeat: 1
+  unroll_length: 20
+  num_minibatches: 32
+  num_updates_per_batch: 4
+  batch_size: 256
+  learning_rate: 2.5e-4        # Slightly gentler LR for smooth warm-start fine-tuning
+  entropy_cost: 0.008          # Slightly higher exploration for jump/hop & arm swing discovery
+  discounting: 0.97
+  reward_scaling: 1.0
+  clipping_epsilon: 0.2
+  normalize_observations: true
+  max_devices_per_host: 1
+  seed: 42
+
+  network_factory:
+    policy_hidden_layer_sizes: [512, 256, 128]
+    value_hidden_layer_sizes: [512, 256, 128]
+
+smoke_test:
+  num_timesteps: 500000
+  num_envs: 512
+  num_evals: 3
+  batch_size: 128
+  num_minibatches: 8
+
+logging:
+  save_checkpoints: true
+  save_metrics_jsonl: true
+  save_summary_json: true

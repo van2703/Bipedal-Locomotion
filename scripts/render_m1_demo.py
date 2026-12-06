@@ -40,18 +40,19 @@ def _resolve_loader():
 def _save_video(frames, output_path: Path, fps: int) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        import mediapy as media
-        media.write_video(str(output_path), frames, fps=fps)
-        return
-    except ImportError:
-        pass
-    try:
         import imageio.v2 as imageio
         imageio.mimsave(str(output_path), frames, fps=fps)
         return
-    except ImportError:
+    except Exception:
         pass
-    raise RuntimeError("Please install `mediapy` or `imageio[ffmpeg]` to write MP4 videos.")
+    try:
+        import mediapy as media
+        media.write_video(str(output_path), frames, fps=fps)
+        return
+    except Exception as exc:
+        raise RuntimeError(
+            "Please install `imageio[ffmpeg]` or `mediapy` (with ffmpeg) to write MP4 videos."
+        ) from exc
 
 
 def render_demo(
@@ -66,6 +67,7 @@ def render_demo(
     vx: float = 0.8,
     vy: float = 0.0,
     yaw: float = 0.0,
+    skill: str | None = None,
     seed: int = 0,
 ) -> Path:
     import jax
@@ -73,6 +75,7 @@ def render_demo(
     from brax.io import model as brax_model
     from brax.training.acme import running_statistics
     from brax.training.agents.ppo import networks as ppo_networks
+    from src.envs.g1_multiskill_env import G1MultiSkillFlatWrapper, MultiSkillConfig, SKILL_NAMES
 
     cfg_path = run_dir / "resolved_config.json"
     params_path = run_dir / "m1_final_params"
@@ -87,9 +90,20 @@ def render_demo(
     policy_obs_key = nf.get("policy_obs_key", "state")
     value_obs_key = nf.get("value_obs_key", "privileged_state")
     normalize_obs = meta.get("ppo_params", {}).get("normalize_observations", True)
+    ms_meta = meta.get("multiskill", {})
+    is_multiskill = bool(ms_meta.get("enabled", False))
 
     loader = _resolve_loader()
     env = loader.load(env_name)
+    if is_multiskill:
+        ms_cfg = MultiSkillConfig.from_dict(ms_meta)
+        if skill is not None:
+            if skill not in SKILL_NAMES:
+                raise ValueError(f"Unknown skill '{skill}'. Expected one of {SKILL_NAMES}")
+            ms_cfg.fixed_skill_id = SKILL_NAMES.index(skill)
+        else:
+            ms_cfg.fixed_skill_id = 0
+        env = G1MultiSkillFlatWrapper(env, config=ms_cfg)
     ctrl_dt = float(getattr(env, "dt", 0.02))
 
     preprocess_fn = running_statistics.normalize if normalize_obs else (lambda x, _: x)
@@ -121,8 +135,11 @@ def render_demo(
         rng = jax.random.PRNGKey(seed + t)
         rng, reset_rng = jax.random.split(rng)
         state = jit_reset(reset_rng)
-        if isinstance(state.info, dict) and "command" in state.info:
-            state.info["command"] = command
+        if isinstance(state.info, dict):
+            if "command" in state.info:
+                state.info["command"] = command
+            if "skill_command" in state.info:
+                state.info["skill_command"] = command
 
         rollout = [state]
         total_reward = 0.0
@@ -132,8 +149,11 @@ def render_demo(
             rng, act_rng = jax.random.split(rng)
             action, _ = inference_fn(state.obs, act_rng)
             state = jit_step(state, action)
-            if isinstance(state.info, dict) and "command" in state.info:
-                state.info["command"] = command
+            if isinstance(state.info, dict):
+                if "command" in state.info:
+                    state.info["command"] = command
+                if "skill_command" in state.info:
+                    state.info["skill_command"] = command
             rollout.append(state)
             total_reward += float(state.reward)
             alive_steps += 1
@@ -172,6 +192,13 @@ def main():
     parser.add_argument("--vx", type=float, default=0.8, help="Forward command velocity (m/s)")
     parser.add_argument("--vy", type=float, default=0.0, help="Lateral command velocity (m/s)")
     parser.add_argument("--yaw", type=float, default=0.0, help="Yaw rate command (rad/s)")
+    parser.add_argument(
+        "--skill",
+        type=str,
+        default=None,
+        choices=["walk_run", "jump", "hop_left", "hop_right"],
+        help="Skill mode to render for Multi-Skill policies",
+    )
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -186,6 +213,7 @@ def main():
         vx=args.vx,
         vy=args.vy,
         yaw=args.yaw,
+        skill=args.skill,
         seed=args.seed,
     )
 

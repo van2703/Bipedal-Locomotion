@@ -109,6 +109,12 @@ def main():
         help="Checkpoint and logs output directory",
     )
     parser.add_argument(
+        "--warm-start-params",
+        type=str,
+        default=None,
+        help="Optional path to pretrained Brax params for warm-start (overrides YAML warm_start.params_path)",
+    )
+    parser.add_argument(
         "--smoke-test",
         action="store_true",
         help="Run a short 2-3 minute smoke training run on GPU to verify the full PPO pipeline",
@@ -220,6 +226,7 @@ def main():
             num_timesteps=args.num_timesteps,
             seed=args.seed,
             smoke_test=args.smoke_test,
+            warm_start_params_path=args.warm_start_params,
         )
     else:
         print(

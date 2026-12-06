@@ -289,4 +289,15 @@ Follow `KAGGLE_GUIDE.md` to set up and train on Kaggle:
 
    # Full M1 flat-ground PPO baseline
    !python scripts/train_kaggle.py --model M1 --category flat --difficulty 0.0 --ppo-config configs/ppo_baseline.yaml --num-envs 2048 --seed 42 --output-dir results/m1_flat_seed42
+
+   # M1 Multi-Skill flat-terrain continuation (150M steps, Zero-Pad Warm-Start 103-D -> 107-D)
+   # Covers fast walking, running, backward, sharp turns/U-turns, jumping, one-leg hopping,
+   # and upper-body (arms/shoulders/waist) balance coordination
+   !python scripts/train_kaggle.py --model M1 --category flat --difficulty 0.0 --ppo-config configs/ppo_m1_multiskill_flat.yaml --num-envs 2048 --num-timesteps 150000000 --seed 42 --output-dir results/m1_multiskill_flat_150m_seed42
+   ```
+5. **Render Per-Skill Demo Videos Locally (macOS / Linux):**
+   ```bash
+   python scripts/render_m1_demo.py --run-dir results/m1_multiskill_flat_150m_seed42 --skill walk_run --vx 2.0 --output results/m1_multiskill_flat_150m_seed42/demo_run.mp4
+   python scripts/render_m1_demo.py --run-dir results/m1_multiskill_flat_150m_seed42 --skill jump --vx 0.8 --output results/m1_multiskill_flat_150m_seed42/demo_jump.mp4
+   python scripts/render_m1_demo.py --run-dir results/m1_multiskill_flat_150m_seed42 --skill hop_left --vx 0.5 --output results/m1_multiskill_flat_150m_seed42/demo_hop_left.mp4
    ```

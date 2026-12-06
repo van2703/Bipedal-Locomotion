@@ -1,7 +1,7 @@
-"""Brax PPO training pipeline for Model M1 (Standard MLP Baseline) on MuJoCo Playground.
+"""Brax PPO training pipeline for Model M1 (Standard & Multi-Skill MLP) on MuJoCo Playground.
 
-Implements Phase 2 (environment inspection) and Phase 3 (PPO walking baseline)
-from PLAN-1.md using the upstream MuJoCo Playground + Brax PPO stack.
+Implements Phase 2 (environment inspection), Phase 3 (PPO walking baseline),
+and Flat Multi-Skill continuation with Zero-Pad Warm-Start (103-D -> 107-D).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import yaml
 
 
 def load_ppo_config(config_path: str | Path) -> Dict[str, Any]:
-    """Loads M1 PPO baseline YAML configuration."""
+    """Loads M1 PPO YAML configuration."""
     path = Path(config_path)
     if not path.exists():
         raise FileNotFoundError(f"PPO config file not found: {path}")
@@ -138,11 +138,7 @@ def _resolve_playground_loader():
 
 
 def inspect_playground_g1_env(env_name: str = "G1JoystickFlatTerrain") -> Dict[str, Any]:
-    """Loads and inspects a MuJoCo Playground G1 locomotion environment.
-
-    Verifies exact observation_size, action_size, control/physics timesteps,
-    and domain randomizer availability before training.
-    """
+    """Loads and inspects a MuJoCo Playground G1 locomotion environment."""
     loader = _resolve_playground_loader()
 
     env = loader.load(env_name)
@@ -171,6 +167,79 @@ def inspect_playground_g1_env(env_name: str = "G1JoystickFlatTerrain") -> Dict[s
     return info
 
 
+def _pad_normalizer_state(normalizer_params: Any, extra_dims: int) -> Any:
+    """Extends RunningStatisticsState arrays by `extra_dims` (mean=0, var=0, std=1)."""
+    if extra_dims <= 0:
+        return normalizer_params
+    import numpy as np
+
+    def _pad_tree(tree: Any, fill_value: float) -> Any:
+        if isinstance(tree, dict):
+            return {k: _pad_tree(v, fill_value) for k, v in tree.items()}
+        arr = np.asarray(tree)
+        if arr.ndim == 0:
+            return tree
+        pad_shape = arr.shape[:-1] + (extra_dims,)
+        pad_arr = np.full(pad_shape, fill_value, dtype=arr.dtype)
+        return np.concatenate([arr, pad_arr], axis=-1)
+
+    updates: Dict[str, Any] = {}
+    if hasattr(normalizer_params, "mean"):
+        updates["mean"] = _pad_tree(normalizer_params.mean, 0.0)
+    if hasattr(normalizer_params, "summed_variance"):
+        updates["summed_variance"] = _pad_tree(normalizer_params.summed_variance, 0.0)
+    if hasattr(normalizer_params, "std"):
+        updates["std"] = _pad_tree(normalizer_params.std, 1.0)
+
+    if hasattr(normalizer_params, "replace"):
+        return normalizer_params.replace(**updates)
+    if hasattr(normalizer_params, "_replace"):
+        return normalizer_params._replace(**updates)
+    return normalizer_params
+
+
+def _pad_mlp_input_layer(net_params: Dict[str, Any], extra_dims: int) -> Dict[str, Any]:
+    """Zero-pads the first Dense layer kernel (`hidden_0.kernel`) along axis 0."""
+    if extra_dims <= 0 or not isinstance(net_params, dict):
+        return net_params
+    import numpy as np
+
+    out = {k: (dict(v) if isinstance(v, dict) else v) for k, v in net_params.items()}
+    inner = out.get("params", out)
+    if isinstance(inner, dict) and "hidden_0" in inner and isinstance(inner["hidden_0"], dict):
+        h0 = dict(inner["hidden_0"])
+        if "kernel" in h0:
+            kernel = np.asarray(h0["kernel"])
+            pad = np.zeros((extra_dims, kernel.shape[1]), dtype=kernel.dtype)
+            h0["kernel"] = np.concatenate([kernel, pad], axis=0)
+        if "params" in out:
+            new_inner = dict(out["params"])
+            new_inner["hidden_0"] = h0
+            out["params"] = new_inner
+        else:
+            out["hidden_0"] = h0
+    return out
+
+
+def expand_warm_start_params(params: Any, extra_obs_dims: int = 0) -> Any:
+    """Expands saved Brax PPO params `(norm, policy[, value])` by `extra_obs_dims`.
+
+    Copies all pretrained weights verbatim and zero-initializes the newly added
+    input columns so policy outputs at step 0 match the pretrained baseline exactly.
+    """
+    if extra_obs_dims <= 0:
+        return params
+    if not isinstance(params, (tuple, list)) or len(params) < 2:
+        raise ValueError(f"Expected Brax PPO params tuple of length 2 or 3, got {type(params)}")
+
+    norm_params = _pad_normalizer_state(params[0], extra_obs_dims)
+    policy_params = _pad_mlp_input_layer(params[1], extra_obs_dims)
+    if len(params) >= 3:
+        value_params = _pad_mlp_input_layer(params[2], extra_obs_dims)
+        return (norm_params, policy_params, value_params, *params[3:])
+    return (norm_params, policy_params)
+
+
 def train_m1_playground_ppo(
     config_path: str | Path,
     output_dir: str | Path,
@@ -180,20 +249,26 @@ def train_m1_playground_ppo(
     num_timesteps: Optional[int] = None,
     seed: Optional[int] = None,
     smoke_test: bool = False,
+    warm_start_params_path: Optional[str | Path] = None,
 ) -> Dict[str, Any]:
-    """Trains Model M1 (Standard PPO MLP baseline) using MuJoCo Playground + Brax PPO."""
+    """Trains Model M1 (Standard or Multi-Skill PPO MLP) using MuJoCo Playground + Brax PPO."""
     import jax
     from brax.io import model as brax_model
     from brax.training.agents.ppo import networks as ppo_networks
     from brax.training.agents.ppo import train as ppo
     from mujoco_playground import wrapper
 
+    from src.envs.g1_multiskill_env import G1MultiSkillFlatWrapper, MultiSkillConfig
+
     cfg = load_ppo_config(config_path)
     env_cfg_section = cfg.get("environment", {})
     log_cfg = cfg.get("logging", {})
+    ms_cfg_section = cfg.get("multiskill", {})
+    ws_cfg_section = cfg.get("warm_start", {})
 
     env_name = env_name_override or env_cfg_section.get("playground_env_name", "G1JoystickFlatTerrain")
     use_dr = bool(env_cfg_section.get("use_domain_randomization", True))
+    use_multiskill = bool(ms_cfg_section.get("enabled", False))
 
     out_dir = Path(output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -201,31 +276,65 @@ def train_m1_playground_ppo(
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = out_dir / "metrics.jsonl"
 
-    print(f"\n[+] Loading MuJoCo Playground environment: {env_name}")
+    print(f"\n[+] Loading MuJoCo Playground environment: {env_name}", flush=True)
     env_info = inspect_playground_g1_env(env_name)
-    print(f"    Loader module:    {env_info['loader_module']}")
-    print(f"    Observation size: {env_info['observation_size']}")
-    print(f"    Action size:      {env_info['action_size']}")
-    print(f"    Control dt:       {env_info['ctrl_dt']}s ({1.0 / env_info['ctrl_dt']:.0f} Hz)")
-    print(f"    Physics sim dt:   {env_info['sim_dt']}s ({1.0 / env_info['sim_dt']:.0f} Hz)")
-    print(f"    Domain randomizer available: {env_info['has_domain_randomizer']} (enabled={use_dr})")
 
     loader = _resolve_playground_loader()
     env = loader.load(env_name)
     eval_env_cfg = loader.get_default_config(env_name) if hasattr(loader, "get_default_config") else None
     eval_env = loader.load(env_name, config=eval_env_cfg) if eval_env_cfg is not None else loader.load(env_name)
+
+    if use_multiskill:
+        ms_config = MultiSkillConfig.from_dict(ms_cfg_section)
+        env = G1MultiSkillFlatWrapper(env, config=ms_config)
+        eval_env = G1MultiSkillFlatWrapper(eval_env, config=ms_config)
+        obs_size = env.observation_size
+        env_info["observation_size"] = (
+            {k: tuple(v) if hasattr(v, "__iter__") else int(v) for k, v in obs_size.items()}
+            if isinstance(obs_size, dict)
+            else int(obs_size)
+        )
+        env_info["multiskill_enabled"] = True
+
+    print(f"    Loader module:    {env_info['loader_module']}", flush=True)
+    print(f"    Observation size: {env_info['observation_size']}", flush=True)
+    print(f"    Action size:      {env_info['action_size']}", flush=True)
+    print(f"    Control dt:       {env_info['ctrl_dt']}s ({1.0 / env_info['ctrl_dt']:.0f} Hz)", flush=True)
+    print(f"    Physics sim dt:   {env_info['sim_dt']}s ({1.0 / env_info['sim_dt']:.0f} Hz)", flush=True)
+    print(f"    Domain randomizer available: {env_info['has_domain_randomizer']} (enabled={use_dr})", flush=True)
+    print(f"    Multi-Skill wrapper enabled: {use_multiskill}", flush=True)
+
     randomizer = (
         loader.get_domain_randomizer(env_name)
         if (use_dr and hasattr(loader, "get_domain_randomizer"))
         else None
     )
 
+    # Resolve optional warm-start params (supports Zero-Pad input expansion 103->107)
+    resolved_ws_path: Optional[Path] = None
+    restore_params = None
+    ws_extra_dims = int(ws_cfg_section.get("extra_obs_dims", 4 if use_multiskill else 0))
+    if warm_start_params_path is not None:
+        resolved_ws_path = Path(warm_start_params_path)
+    elif bool(ws_cfg_section.get("enabled", False)) and ws_cfg_section.get("params_path"):
+        resolved_ws_path = Path(ws_cfg_section["params_path"])
+
+    if resolved_ws_path is not None:
+        if not resolved_ws_path.exists():
+            raise FileNotFoundError(f"Warm-start params file not found: {resolved_ws_path}")
+        raw_params = brax_model.load_params(str(resolved_ws_path))
+        restore_params = expand_warm_start_params(raw_params, extra_obs_dims=ws_extra_dims)
+        print(
+            f"[+] Warm-start loaded from {resolved_ws_path} (extra_obs_dims=+{ws_extra_dims})",
+            flush=True,
+        )
+
     base_ppo: Dict[str, Any] = {}
     try:
         from mujoco_playground.config import locomotion_params
         base_ppo = dict(locomotion_params.brax_ppo_config(env_name))
     except Exception as exc:
-        print(f"[!] Note: brax_ppo_config fallback ({exc}); using YAML hyperparameters.")
+        print(f"[!] Note: brax_ppo_config fallback ({exc}); using YAML hyperparameters.", flush=True)
 
     ppo_training_params, nf_kwargs = build_effective_ppo_params(
         cfg,
@@ -236,16 +345,22 @@ def train_m1_playground_ppo(
         smoke_test=smoke_test,
     )
 
-    print("\n[+] Effective M1 PPO Hyperparameters:")
+    print("\n[+] Effective M1 PPO Hyperparameters:", flush=True)
     for key in sorted(ppo_training_params.keys()):
-        print(f"    {key}: {ppo_training_params[key]}")
-    print(f"    network_factory: {nf_kwargs}")
+        print(f"    {key}: {ppo_training_params[key]}", flush=True)
+    print(f"    network_factory: {nf_kwargs}", flush=True)
 
     # Save resolved run config for reproducibility (PLAN-1.md Phase 9)
     resolved_meta = {
         "model_id": "M1",
         "timestamp": datetime.now().isoformat(),
         "env_info": env_info,
+        "multiskill": ms_cfg_section if use_multiskill else {"enabled": False},
+        "warm_start": {
+            "enabled": restore_params is not None,
+            "params_path": str(resolved_ws_path) if resolved_ws_path is not None else None,
+            "extra_obs_dims": ws_extra_dims if restore_params is not None else 0,
+        },
         "smoke_test": smoke_test,
         "jax_devices": [f"{d.device_kind} ({d.platform}:{d.id})" for d in jax.devices()],
         "ppo_params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in ppo_training_params.items()},
@@ -274,7 +389,8 @@ def train_m1_playground_ppo(
 
         print(
             f"[Step {num_steps:>10,d} | {elapsed:>6.1f}s] "
-            f"eval/reward = {reward:>8.3f} +/- {reward_std:>6.3f} | avg_len = {ep_len:>6.1f}"
+            f"eval/reward = {reward:>8.3f} +/- {reward_std:>6.3f} | avg_len = {ep_len:>6.1f}",
+            flush=True,
         )
 
         record = {
@@ -291,6 +407,9 @@ def train_m1_playground_ppo(
     train_kwargs: Dict[str, Any] = dict(ppo_training_params)
     if log_cfg.get("save_checkpoints", True):
         train_kwargs["save_checkpoint_path"] = str(ckpt_dir)
+    if restore_params is not None:
+        train_kwargs["restore_params"] = restore_params
+        train_kwargs["restore_value_fn"] = True
 
     train_fn = functools.partial(
         ppo.train,
@@ -301,7 +420,7 @@ def train_m1_playground_ppo(
     )
 
     _install_jax_brax_compat_shim()
-    print("\n[+] Starting M1 Brax PPO training (first step includes JAX JIT compilation)...")
+    print("\n[+] Starting M1 Brax PPO training (first step includes JAX JIT compilation)...", flush=True)
     t_start = time.perf_counter()
     make_inference_fn, params, final_metrics = train_fn(
         environment=env,
@@ -318,6 +437,8 @@ def train_m1_playground_ppo(
     summary = {
         "model_id": "M1",
         "env_name": env_name,
+        "multiskill_enabled": use_multiskill,
+        "warm_start_params": str(resolved_ws_path) if resolved_ws_path is not None else None,
         "smoke_test": smoke_test,
         "total_wall_time_sec": round(total_wall_s, 2),
         "jit_compile_approx_sec": round(jit_time_s, 2),
@@ -332,10 +453,10 @@ def train_m1_playground_ppo(
         with open(out_dir / "training_summary.json", "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
 
-    print("\n==================================================================")
-    print(f"[✓] M1 Training Completed in {total_wall_s:.1f}s (JIT ~{jit_time_s:.1f}s)")
-    print(f"[✓] Final params saved to: {params_path}")
-    print(f"[✓] Checkpoints saved in:  {ckpt_dir}")
-    print(f"[✓] Metrics log saved to:  {metrics_path}")
-    print("==================================================================")
+    print("\n==================================================================", flush=True)
+    print(f"[✓] M1 Training Completed in {total_wall_s:.1f}s (JIT ~{jit_time_s:.1f}s)", flush=True)
+    print(f"[✓] Final params saved to: {params_path}", flush=True)
+    print(f"[✓] Checkpoints saved in:  {ckpt_dir}", flush=True)
+    print(f"[✓] Metrics log saved to:  {metrics_path}", flush=True)
+    print("==================================================================", flush=True)
     return summary
