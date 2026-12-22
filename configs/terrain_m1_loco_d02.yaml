@@ -1,0 +1,107 @@
+# Multi-Terrain Training Setup for M1 (Difficulty Capped at d = 0.2)
+# Walk / Run / Forward / Backward / Left / Right ONLY (no jump or hop skills).
+# Arena: 80 m x 80 m heightfield (>65 m forward runout), 0.08 m horizontal, 0.002 m vertical.
+
+terrain:
+  seed: 42
+
+  # Sequential 5-stage curriculum (singular terrain category per rollout)
+  stages:
+    - "flat"
+    - "gentle_slopes"
+    - "rolling_hills"
+    - "rough_terrain"
+    - "steep_slopes_obstacles"
+
+  # Arena dimensions (80m x 80m -> >65m unobstructed forward runout)
+  arena_size:
+    x: 80.0
+    y: 80.0
+  horizontal_scale: 0.08 # 8 cm per cell (1000x1000 grid points)
+  vertical_scale: 0.002
+  border_size: 4.0
+
+  # Safe spawn zone configuration (x in [5, 12] m, y in [25, 55] m)
+  spawn_zone:
+    x_min: 5.0
+    x_max: 12.0
+    y_min: 25.0
+    y_max: 55.0
+
+  # Terrain Category Definitions (Continuous scaling d in [0, 1], hard-capped at d = 0.2 in curriculum)
+  # Bounds at d = 0.2:
+  #   Stage 0 (flat):                   constant 0 m floor
+  #   Stage 1 (gentle_slopes):          6.8% linear incline (~3.9 deg)
+  #   Stage 2 (rolling_hills):          3-octave waves, 8.8 m base wavelength, 0.144 m nominal amp (~+/-12.6 cm)
+  #   Stage 3 (rough_terrain):          stepped random noise +/-3.6 cm (up to 7.2 cm jump per 8 cm cell)
+  #   Stage 4 (steep_slopes_obstacles): 16.6% uphill (~9.4 deg) + 7 cm ridges every 3.0 m + ~1.2m boxes (6.9-12.7 cm) from x=14m
+  categories:
+    flat:
+      level: 0
+      description: "Constant elevation floor (Baseline)"
+
+    gentle_slopes:
+      level: 1
+      description: "Linear elevation gradient"
+      slope_min: 0.04
+      slope_max: 0.18
+      direction: "incline"
+
+    rolling_hills:
+      level: 2
+      description: "Continuous harmonic wave hills across 80m arena"
+      amplitude_min: 0.08
+      amplitude_max: 0.40
+      wavelength_min: 4.0
+      wavelength_max: 10.0
+      octaves: 3
+
+    rough_terrain:
+      level: 3
+      description: "Stepped high-frequency random noise"
+      noise_amplitude_min: 0.02
+      noise_amplitude_max: 0.10
+      step_size: 0.005
+
+    steep_slopes_obstacles:
+      level: 4
+      description: "Steep slopes and discrete obstacle platforms (strictly uphill along +x)"
+      uphill_only: true
+      max_heading_deviation_deg: 45.0
+      steep_slope_min: 0.12
+      steep_slope_max: 0.35
+      obstacle_height_min: 0.06
+      obstacle_height_max: 0.25
+      obstacle_width: 0.50
+      obstacle_spacing: 1.5
+
+# Adaptive Curriculum Manager Configuration (hard-capped at d = 0.2)
+curriculum:
+  per_stage_window_size: 50
+
+  # Difficulty hard-cap (stage mastery is reached at d = 0.2 instead of d = 1.0)
+  min_difficulty: 0.0
+  max_difficulty: 0.2
+
+  thresholds:
+    prerequisite_success_rate: 0.90
+    frontier_mastery_success_rate: 0.90
+    min_avg_distance: 6.0
+    max_fall_rate: 0.20
+
+  patience:
+    intervention_patience: 3
+    recovery_patience: 3
+    promotion_patience: 25
+
+  intervention:
+    enabled: true
+    failing_stage_focus_prob: 0.75
+    anchor_retention_prob: 0.25
+
+  retention_decay: 0.55
+  min_stage_prob: 0.05
+
+  step_size:
+    difficulty_inc: 0.05
+    difficulty_dec: 0.05

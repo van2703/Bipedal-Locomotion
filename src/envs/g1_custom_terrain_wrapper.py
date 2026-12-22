@@ -382,16 +382,31 @@ class G1CustomTerrainWrapper:
         max_y = max(1.0, self._half_y - margin)
 
         if self.terrain_cfg.category == "steep_slopes_obstacles":
-            # Obstacle boxes begin around x = -2m on a 32m arena; spawn right before them facing uphill (+x)
-            spawn_x = jax.random.uniform(rng_spawn, (), minval=-2.5, maxval=3.0)
+            # Map safe spawn zone x in [5, 12]m, y in [25, 55]m (before x=14m obstacles) for large arenas;
+            # on compact 32m arenas (half_x <= 20m), spawn just ahead of the obstacles facing uphill (+x).
+            if self._half_x >= 30.0:
+                x_lo, x_hi = -self._half_x + 5.0, -self._half_x + 12.0
+                y_lo = max(-max_y, -self._half_y + 25.0)
+                y_hi = min(max_y, -self._half_y + 55.0)
+            else:
+                x_lo, x_hi = -2.5, 3.0
+                y_lo, y_hi = -max_y * 0.7, max_y * 0.7
+            spawn_x = jax.random.uniform(rng_spawn, (), minval=x_lo, maxval=x_hi)
             rng_spawn, rng_y = jax.random.split(rng_spawn)
-            spawn_y = jax.random.uniform(rng_y, (), minval=-max_y * 0.7, maxval=max_y * 0.7)
+            spawn_y = jax.random.uniform(rng_y, (), minval=y_lo, maxval=y_hi)
             yaw = jax.random.uniform(rng_yaw, (), minval=-0.35, maxval=0.35)
         elif self.terrain_cfg.category == "gentle_slopes":
             # Spawn toward the lower (-x) side facing generally uphill (+x)
-            spawn_x = jax.random.uniform(rng_spawn, (), minval=-max_x, maxval=-max_x * 0.25)
+            if self._half_x >= 30.0:
+                x_lo, x_hi = -self._half_x + 5.0, -self._half_x + 12.0
+                y_lo = max(-max_y, -self._half_y + 25.0)
+                y_hi = min(max_y, -self._half_y + 55.0)
+            else:
+                x_lo, x_hi = -max_x, -max_x * 0.25
+                y_lo, y_hi = -max_y, max_y
+            spawn_x = jax.random.uniform(rng_spawn, (), minval=x_lo, maxval=x_hi)
             rng_spawn, rng_y = jax.random.split(rng_spawn)
-            spawn_y = jax.random.uniform(rng_y, (), minval=-max_y, maxval=max_y)
+            spawn_y = jax.random.uniform(rng_y, (), minval=y_lo, maxval=y_hi)
             yaw = jax.random.uniform(rng_yaw, (), minval=-0.4, maxval=0.4)
         else:
             # Uniform safe spawn across the arena (covers all 4 quadrants in mixed_terrains)

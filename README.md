@@ -361,3 +361,10 @@ python scripts/render_m1_demo.py \
   --skill walk_run --vx 1.4 --push-step 150 --push-vy 2.8 \
   --output results/m1_multiskill_robust_100m_seed42/demo_side_push.mp4
 ```
+
+### Locomotion-Only Multi-Terrain Curriculum Capped at `d = 0.2` (Colab)
+For focused walking, running, forward/backward, strafe, and turning (no jumping or one-leg hopping) across the $80\text{ m} \times 80\text{ m}$ sequential 5-stage curriculum (`flat -> gentle_slopes -> rolling_hills -> rough_terrain -> steep_slopes_obstacles`) hard-capped at `d = 0.2`:
+- **Terrain & Curriculum Config:** `configs/terrain_m1_loco_d02.yaml` (`max_difficulty: 0.2`, `retention_decay: 0.55`, `min_stage_prob: 0.05`, intervention `0.75 / 0.25`, patience `3 / 3`).
+- **PPO Config:** `configs/ppo_m1_loco_terrains_d02.yaml` (warm-start from `assets/checkpoints/m1_flat_150m_seed42_params`, `103-D -> 107-D`, `fixed_skill_id: 0`, `skill_probs: [1.0, 0.0, 0.0, 0.0]`).
+- **Colab Notebook:** `notebooks/train_m1_loco_terrains_d02_colab.ipynb` (runs all stages sequentially, auto-saves and resumes checkpoints in Google Drive).
+- **Curriculum Cap Support:** `src/envs/curriculum.py` now reads `curriculum.max_difficulty` (default `1.0`) so promotion treats `d = 0.2` as stage mastery; `src/envs/g1_custom_terrain_wrapper.py` maps safe spawn zone `x in [5, 12] m, y in [25, 55] m` for $80\text{ m} \times 80\text{ m}$ arenas.

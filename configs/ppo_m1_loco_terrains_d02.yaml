@@ -1,0 +1,116 @@
+# M1 Locomotion-Only (Walk / Run / Forward / Backward / Left / Right) on d=0.2 Terrains
+# Warm-starts directly from clean flat-ground checkpoint: assets/checkpoints/m1_flat_150m_seed42_params (103-D -> 107-D)
+# Strictly disables jump, hop_left, and hop_right (fixed_skill_id: 0, skill_probs: [1.0, 0.0, 0.0, 0.0]).
+# Arena: 80 m x 80 m heightfield (arena_half_size_xy: 40.0) using configs/terrain_m1_loco_d02.yaml.
+
+model:
+  id: "M1"
+  role: "Locomotion-only PPO MLP (walk, run, forward/backward/left/right) on d<=0.2 sequential terrains"
+  input_dim: 107
+  privileged_input_dim: 220
+  action_dim: 29
+  use_history: false
+
+environment:
+  playground_env_name: "G1JoystickRoughTerrain"
+  use_domain_randomization: true
+
+custom_terrain:
+  enabled: true
+  category: "flat"               # Overridden per curriculum stage via CLI --category
+  difficulty: 0.0                # Overridden per curriculum stage via CLI --difficulty (capped at 0.2)
+  terrain_config_path: "configs/terrain_m1_loco_d02.yaml"
+  arena_half_size_xy: 40.0       # 80 m x 80 m arena (>65 m forward runout)
+  seed: 42
+  spawn_margin: 4.0
+  compensate_feet_phase: true
+
+multiskill:
+  enabled: true
+  # 100% walk_run ONLY — zero jump, hop_left, or hop_right
+  skill_probs: [1.0, 0.0, 0.0, 0.0]
+  fixed_skill_id: 0
+  command_resample_steps: 250
+
+  # Walk, run, forward/backward, strafe left/right, and turn left/right
+  walk_run_vx: [-1.2, 2.4]
+  walk_run_vy: [-0.8, 0.8]
+  walk_run_yaw: [-2.0, 2.0]
+
+  # Unused acrobatic ranges (kept narrow & zero-weight for safety)
+  jump_vx: [0.0, 0.0]
+  jump_vy: [0.0, 0.0]
+  jump_yaw: [0.0, 0.0]
+
+  hop_vx: [0.0, 0.0]
+  hop_vy: [0.0, 0.0]
+  hop_yaw: [0.0, 0.0]
+
+  fast_tracking_scale: 2.8
+  speed_progress_scale: 2.2
+  yaw_tracking_scale: 3.0
+  running_air_scale: 1.8
+
+  jump_flight_scale: 0.0
+  jump_pelvis_lift_scale: 0.0
+  jump_landing_scale: 0.0
+  jump_single_foot_penalty: 0.0
+
+  hop_lifted_foot_scale: 0.0
+  hop_knee_tuck_scale: 0.0
+  hop_streak_scale: 0.0
+  hop_stance_flight_scale: 0.0
+  hop_stance_land_scale: 0.0
+  hop_touchdown_penalty: 0.0
+
+  cancel_base_walking_rewards: true
+
+  upper_body_freedom_scale: 0.14
+  arm_counter_swing_scale: 0.85
+  upper_body_balance_scale: 0.80
+  arm_action_rate_penalty: -0.004
+
+warm_start:
+  enabled: true
+  # Fine-tune from flat-ground walking checkpoint (103-D -> 107-D zero-pad)
+  # When resuming stage-to-stage, pass --warm-start-params <prev_stage_params> (set extra_obs_dims: 0 in CLI wrapper config)
+  params_path: "assets/checkpoints/m1_flat_150m_seed42_params"
+  extra_obs_dims: 4
+
+ppo:
+  use_playground_defaults: true
+
+  # Per-stage budget (overridden per stage in Colab notebook)
+  num_timesteps: 40000000
+  num_envs: 2048
+  num_evals: 8
+  episode_length: 1000
+  action_repeat: 1
+  unroll_length: 20
+  num_minibatches: 32
+  num_updates_per_batch: 4
+  batch_size: 256
+  learning_rate: 1.5e-4
+  entropy_cost: 0.006
+  discounting: 0.97
+  reward_scaling: 1.0
+  clipping_epsilon: 0.2
+  normalize_observations: true
+  max_devices_per_host: 1
+  seed: 42
+
+  network_factory:
+    policy_hidden_layer_sizes: [512, 256, 128]
+    value_hidden_layer_sizes: [512, 256, 128]
+
+smoke_test:
+  num_timesteps: 500000
+  num_envs: 512
+  num_evals: 3
+  batch_size: 128
+  num_minibatches: 8
+
+logging:
+  save_checkpoints: true
+  save_metrics_jsonl: true
+  save_summary_json: true

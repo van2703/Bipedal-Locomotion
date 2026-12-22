@@ -80,6 +80,8 @@ class TerrainCurriculum:
         step_cfg = c_cfg.get("step_size", {})
         self.difficulty_inc = float(step_cfg.get("difficulty_inc", 0.05))
         self.difficulty_dec = float(step_cfg.get("difficulty_dec", 0.05))
+        self.min_difficulty = float(c_cfg.get("min_difficulty", 0.0))
+        self.max_difficulty = float(c_cfg.get("max_difficulty", 1.0))
 
         # Patience settings before shifting distributions
         patience_cfg = c_cfg.get("patience", {})
@@ -228,12 +230,12 @@ class TerrainCurriculum:
         # 1. Continuous Difficulty Scaling on Frontier
         if frontier_metrics["sample_count"] >= 10:
             if f_success >= self.frontier_thresh and f_fall <= self.max_fall_rate:
-                if self.difficulties[frontier_cat] < 1.0:
-                    self.difficulties[frontier_cat] = min(1.0, self.difficulties[frontier_cat] + self.difficulty_inc)
+                if self.difficulties[frontier_cat] < self.max_difficulty - 1e-9:
+                    self.difficulties[frontier_cat] = round(min(self.max_difficulty, self.difficulties[frontier_cat] + self.difficulty_inc), 6)
                 else:
                     self.frontier_mastery_count += 1
             elif f_success < 0.60 or f_fall > self.max_fall_rate:
-                self.difficulties[frontier_cat] = max(0.0, self.difficulties[frontier_cat] - self.difficulty_dec)
+                self.difficulties[frontier_cat] = round(max(self.min_difficulty, self.difficulties[frontier_cat] - self.difficulty_dec), 6)
                 self.frontier_mastery_count = max(0, self.frontier_mastery_count - 2)
 
         # 2. Continuous Prerequisite Health Check with Patience Hysteresis
@@ -273,7 +275,7 @@ class TerrainCurriculum:
         if (
             all_healthy
             and not self.in_intervention
-            and self.difficulties[frontier_cat] >= 1.0
+            and self.difficulties[frontier_cat] >= self.max_difficulty - 1e-9
             and f_success >= self.frontier_thresh
             and self.frontier_mastery_count >= self.promotion_patience
             and self.frontier_idx < self.num_stages - 1
