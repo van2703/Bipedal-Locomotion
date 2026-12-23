@@ -118,6 +118,15 @@ def _install_jax_brax_compat_shim() -> None:
 
         setattr(jax, "device_put_sharded", _device_put_sharded)
 
+    # JAX v0.11+ removed jax.core.get_opaque_trace_state (still called by Flax on Python 3.13 Colab)
+    if "get_opaque_trace_state" not in getattr(jax.core, "__dict__", {}):
+        try:
+            from jax.extend import core as _jax_extend_core
+            if hasattr(_jax_extend_core, "get_opaque_trace_state"):
+                setattr(jax.core, "get_opaque_trace_state", _jax_extend_core.get_opaque_trace_state)
+        except Exception:
+            pass
+
 
 def _resolve_playground_loader():
     """Returns the MuJoCo Playground loader module (supports both 1.x `locomotion` and 0.x `registry`)."""
